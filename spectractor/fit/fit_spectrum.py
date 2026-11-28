@@ -83,7 +83,8 @@ class SpectrumFitWorkspace(FitWorkspace):
         fixed[1] = True  #"A2_T" not in self.spectrum.header  # fit A2 only on sims to evaluate extraction biases
         fixed[5] = False
         # fixed[6:8] = [True, True]
-        fixed[8] = False  # alpha_pix
+        fixed[7] = fixed_dispersion  # D_CCD
+        fixed[8] = fixed_dispersion  # alpha_pix
         fixed[9] = True
         self.fixed_dispersion = fixed_dispersion
         # fixed[-1] = True
