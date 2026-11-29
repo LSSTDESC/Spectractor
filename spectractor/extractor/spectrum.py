@@ -1403,6 +1403,7 @@ class MultigaussAndBgdFitWorkspace(FitWorkspace):
         self.xs = np.array([self.x_norm, self.x])
         self.data = data
         self.err = err
+        self.epsilon = np.clip(1e-4 * np.abs(guess), 1e-8, np.inf)
 
     def reset_x(self, x):
         self.x = x
@@ -1415,6 +1416,18 @@ class MultigaussAndBgdFitWorkspace(FitWorkspace):
 
     def jacobian(self, params, model_input=None):
         return multigauss_and_bgd_jacobian(self.xs, *params).T
+    
+    def plot_fit(self, ax=None, show=True):
+        if ax is None:
+            fig, ax = plt.subplots(figsize=(8, 5))
+        ax.errorbar(self.x, self.data, yerr=self.err, fmt='.', color='k', label='data')
+        ax.plot(self.x, self.model, color='r', label='fit')
+        ax.set_xlabel("Wavelength (nm)")
+        ax.set_ylabel("Flux (erg/s/cm$^2$/nm)")
+        ax.legend()
+        if show:
+            plt.show()
+        return ax
 
 
 def run_multigaussandbgd_minimisation(w):
