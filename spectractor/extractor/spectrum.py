@@ -1829,8 +1829,8 @@ def _fit_lines(fitworkspaces, snr_minlevel=3, ax=None):
             x_int = np.arange(max(np.min(lambdas), peak_pos - 5 * np.abs(popt[bgd_npar + 3 * j + 2])),
                               min(np.max(lambdas), peak_pos + 5 * np.abs(popt[bgd_npar + 3 * j + 2])), x_step)
             if len(x_int) < 2:
-                line.my_logger.warning(f"Not enough points to fit line {line.label} at {peak_pos:.3f}nm. "
-                                       f"Only {len(x_int)} points in the range [{lambdas[0]:.3f}, {lambdas[-1]:.3f}]")
+                line.my_logger.debug(f"Not enough points to fit line {line.label} at {peak_pos:.3f}nm. "
+                                     f"Only {len(x_int)} points in the range [{lambdas[0]:.3f}, {lambdas[-1]:.3f}]")
                 line.fitted = False
                 continue
             x_int_norm = rescale_x_to_legendre(x_int)
