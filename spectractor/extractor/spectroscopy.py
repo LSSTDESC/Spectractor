@@ -474,7 +474,10 @@ class Lines:
                 peak_pos = popt[bgd_npar + 3 * j + 1]
                 FWHM = np.abs(popt[bgd_npar + 3 * j + 2]) * 2.355
                 signal_level = popt[bgd_npar + 3 * j]
-                err = np.sqrt(line.fit_pcov[bgd_npar + 3 * j + 1, bgd_npar + 3 * j + 1])
+                if line.fit_pcov is not None:
+                    err = np.sqrt(line.fit_pcov[bgd_npar + 3 * j + 1, bgd_npar + 3 * j + 1])
+                else:
+                    err = None
                 if line.high_snr:
                     rows.append((line.label, line.wavelength, peak_pos, peak_pos - line.wavelength, err,
                                  FWHM, signal_level, line.fit_snr, line.fit_chisq, line.fit_eqwidth_mod,
