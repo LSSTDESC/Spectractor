@@ -25,7 +25,7 @@ plot_counter = 0
 
 class SpectrogramFitWorkspace(FitWorkspace):
 
-    def __init__(self, spectrum, atmgrid_file_name="", fit_angstrom_exponent=False,
+    def __init__(self, spectrum, atmgrid_file_name="", fit_angstrom_exponent=False, fixed_a1=True,
                  verbose=False, plot=False, live_fit=False, truth=None):
         """Class to fit a spectrogram extracted with Spectractor.
 
@@ -132,7 +132,7 @@ class SpectrogramFitWorkspace(FitWorkspace):
         params.fixed[params.get_index(f"A{self.diffraction_orders[0]}")] = False  # A1
         self.atm_params_indices = np.array([params.get_index(label) for label in ["VAOD", "angstrom_exp", "ozone [db]", "PWV [mm]"]])
         # A2 is free only if spectrogram is a simulation or if the order 2/1 ratio is not known and flat
-        params.fixed[params.get_index(f"A{self.diffraction_orders[0]}")] = True  # A1
+        params.fixed[params.get_index(f"A{self.diffraction_orders[0]}")] = fixed_a1 # A1
         if "A2" in params.labels:
             params.fixed[params.get_index(f"A{self.diffraction_orders[1]}")] = True  #not getCalspec.is_calspec(spectrum.target.label) #"A2_T" not in self.spectrum.header
         if "A3" in params.labels:
