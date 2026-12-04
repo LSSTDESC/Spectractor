@@ -1,7 +1,10 @@
 import matplotlib as mpl
-mpl.use('Agg')  # must be run first! But therefore requires noqa E402 on all other imports
+#mpl.use('Agg')  # must be run first! But therefore requires noqa E402 on all other imports
 
 import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+from spectractor.extractor.spectrum import Spectrum  # noqa: E402
+from spectractor.fit.fit_spectrum import SpectrumFitWorkspace  # noqa: E402
 from spectractor.fit.fitter import (FitParameters, FitWorkspace, run_minimisation,  # noqa: E402
                                     run_minimisation_sigma_clipping)  # noqa: E402
 from spectractor.config import set_logger  # noqa: E402
@@ -42,8 +45,8 @@ def test_fitworkspace(seed=42, sigma_test=5):
     y = a * x + b
     yerr = sigma * np.ones_like(y)
     y += np.random.normal(scale=sigma, size=N)
-    parameters.VERBOSE = True
-    parameters.DEBUG = True
+    #parameters.VERBOSE = True
+    #parameters.DEBUG = True
 
     # Do the fits
     file_name = "./outputs/test_linefitworkspace.txt"
@@ -279,3 +282,124 @@ def test_weighted_residuals_jac_multiblock(seed=42, sigma_test=5):
     run_minimisation(w3, method="newton", niter=50)
     assert np.abs(w3.params.values[0] - a) < sigma_test * sigma, f"newton fixed-b a={w3.params.values[0]} != {a}"
     assert w3.params.values[1] == b, "newton fixed parameter b should be unchanged"
+
+
+SPECTRUM_FILE_NAME = "./tests/data/reduc_20170530_134_spectrum.fits"
+ATMGRID_FILE_NAME = SPECTRUM_FILE_NAME.replace("spectrum", "atmsim")
+
+
+def build_spectrum(truth, rel_err=0.01, noise=None, corr_length=5, seed=42):
+    """Load a Spectrum and replace its data by the simulation computed at the truth parameters.
+
+    The simulation propagates the SED of the target (target.wavelengths and target.spectra) through the
+    instrument and atmosphere models, so the model of SpectrumFitWorkspace reproduces the data exactly
+    at the truth parameters.
+
+    Parameters
+    ----------
+    noise: None, "white" or "correlated"
+        None: noiseless data. "white": independent gaussian noise of relative amplitude rel_err.
+        "correlated": gaussian noise of relative amplitude rel_err, with correlation exp(-|i-j|/corr_length)
+        between pixels i and j. The covariance matrix of the Spectrum is the true noise covariance.
+    """
+    spectrum = Spectrum(SPECTRUM_FILE_NAME)
+    w = SpectrumFitWorkspace(spectrum, atmgrid_file_name=ATMGRID_FILE_NAME)
+    lambdas, model, _ = w.simulate(*truth)
+    err = rel_err * model
+    if noise == "correlated":
+        pix = np.arange(model.size)
+        corr = np.exp(-np.abs(pix[:, None] - pix[None, :]) / corr_length)
+    else:
+        corr = np.eye(model.size)
+    cov = err[:, None] * corr * err[None, :]
+    data = model.copy()
+    if noise is not None:
+        rng = np.random.default_rng(seed)
+        data += np.linalg.cholesky(cov) @ rng.standard_normal(model.size)
+    spectrum.lambdas = lambdas.copy()
+    spectrum.data = data
+    spectrum.err = err
+    spectrum.cov_matrix = cov
+    return spectrum
+
+
+def get_truth_and_start(fixed_a1, fixed_dispersion, start_frac=1.):
+    """Truth and start parameters: they differ, except for the parameters that are fixed in the fit.
+
+    The start parameters are moved closer to the truth by the factor start_frac < 1. The chi2 has local minima
+    (mostly due to the wavelength calibration parameters), so noisy fits need to start close enough to the truth.
+    """
+    ref = SpectrumFitWorkspace(Spectrum(SPECTRUM_FILE_NAME), atmgrid_file_name=ATMGRID_FILE_NAME)
+    idx = {label: ref.params.get_index(label) for label in
+           ["A1", "VAOD", "ozone [db]", "PWV [mm]", "reso [nm]", "D_CCD [mm]", "alpha_pix [pix]"]}
+    start = np.array(ref.params.values, dtype=float)
+    truth = start.copy()
+    truth[idx["VAOD"]], truth[idx["ozone [db]"]], truth[idx["PWV [mm]"]], truth[idx["reso [nm]"]] = 0.08, 320, 4, 2
+    start[idx["VAOD"]], start[idx["ozone [db]"]], start[idx["PWV [mm]"]], start[idx["reso [nm]"]] = 0.03, 380, 6, 1.2
+    if not fixed_a1:
+        truth[idx["A1"]] = 0.9
+    if not fixed_dispersion:
+        truth[idx["D_CCD [mm]"]] += 0.5
+        truth[idx["alpha_pix [pix]"]] += 0.4
+    start = truth + start_frac * (start - truth)
+    return idx, start, truth
+
+
+@pytest.mark.parametrize("fixed_a1", [True, False])
+@pytest.mark.parametrize("fixed_dispersion", [True, False])
+def test_spectrum_fit_least_squares_perfect_spectrum(fixed_a1, fixed_dispersion):
+    # Fit a noiseless spectrum with least_squares (analytic jacobian): truth must be recovered.
+    idx, start, truth = get_truth_and_start(fixed_a1, fixed_dispersion)
+    spectrum = build_spectrum(truth)
+    w = SpectrumFitWorkspace(spectrum, atmgrid_file_name=ATMGRID_FILE_NAME, fixed_a1=fixed_a1,
+                             fixed_dispersion=fixed_dispersion)
+    assert w.params.fixed[idx["A1"]] == fixed_a1
+    assert w.params.fixed[idx["D_CCD [mm]"]] == fixed_dispersion
+    assert w.params.fixed[idx["alpha_pix [pix]"]] == fixed_dispersion
+    w.params.values = start.copy()
+    run_minimisation(w, method="least_squares")
+    if parameters.DEBUG:
+        w.plot_fit()
+    if parameters.VERBOSE:
+        print("Truth:\n", truth)
+        print("Start:\n", start)
+        print("Params:\n", w.params)
+
+    free = w.params.get_free_parameters()
+    np.testing.assert_allclose(w.params.values[free], truth[free], rtol=1e-3, atol=1e-3)
+    fixed = np.array([i for i in range(w.params.ndim) if i not in free])
+    assert np.all(w.params.values[fixed] == start[fixed]), "fixed parameters must not be modified"
+    assert w.costs[-1] / w.data.size < 1e-6
+
+
+@pytest.mark.parametrize("noise", ["white", "correlated"])
+def test_spectrum_fit_least_squares_noisy_spectrum(noise):
+    # Fit a spectrum with 1% gaussian noise (independent or correlated between pixels) with least_squares:
+    # truth must be recovered within the fit uncertainties and the reduced chi2 must be close to 1.
+    fixed_a1, fixed_dispersion = False, False
+    idx, start, truth = get_truth_and_start(fixed_a1, fixed_dispersion, start_frac=0.25)
+    spectrum = build_spectrum(truth, rel_err=0.01, noise=noise, corr_length=5)
+    w = SpectrumFitWorkspace(spectrum, atmgrid_file_name=ATMGRID_FILE_NAME, fixed_a1=fixed_a1,
+                             fixed_dispersion=fixed_dispersion)
+    w.params.values = start.copy()
+
+    # remove the model uncertainty from the weights, so that they only contain the noise covariance of the data
+    simulate = w.simulate
+
+    def simulate_without_model_err(*args):
+        lambdas, model, model_err = simulate(*args)
+        w.model_err = np.zeros_like(model_err)
+        return lambdas, model, w.model_err
+
+    w.simulate = simulate_without_model_err
+    run_minimisation(w, method="least_squares")
+
+    free = np.array(w.params.get_free_parameters())
+    err = w.params.err[free]
+    assert np.all(err > 0)
+    pulls = (w.params.values[free] - truth[free]) / err
+    assert np.all(np.abs(pulls) < 5), f"pulls with respect to truth too large: {pulls}"
+
+    chi2_red = w.costs[-1] / (w.data.size - free.size)
+    assert 0.8 < chi2_red < 1.2, f"reduced chi2 {chi2_red}"
+

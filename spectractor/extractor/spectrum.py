@@ -1403,6 +1403,7 @@ class MultigaussAndBgdFitWorkspace(FitWorkspace):
         self.xs = np.array([self.x_norm, self.x])
         self.data = data
         self.err = err
+        self.epsilon = np.clip(1e-4 * np.abs(guess), 1e-8, np.inf)
 
     def reset_x(self, x):
         self.x = x
@@ -1415,10 +1416,22 @@ class MultigaussAndBgdFitWorkspace(FitWorkspace):
 
     def jacobian(self, params, model_input=None):
         return multigauss_and_bgd_jacobian(self.xs, *params).T
+    
+    def plot_fit(self, ax=None, show=True):
+        if ax is None:
+            fig, ax = plt.subplots(figsize=(8, 5))
+        ax.errorbar(self.x, self.data, yerr=self.err, fmt='.', color='k', label='data')
+        ax.plot(self.x, self.model, color='r', label='fit')
+        ax.set_xlabel("Wavelength (nm)")
+        ax.set_ylabel("Flux (erg/s/cm$^2$/nm)")
+        ax.legend()
+        if show:
+            plt.show()
+        return ax
 
 
 def run_multigaussandbgd_minimisation(w):
-    run_minimisation(w, method="curve_fit", ftol=1e-4, xtol=1e-6)
+    run_minimisation(w, method="lm", ftol=1e-4, xtol=1e-6, verbose=False)
     return w
 
 
@@ -1816,8 +1829,8 @@ def _fit_lines(fitworkspaces, snr_minlevel=3, ax=None):
             x_int = np.arange(max(np.min(lambdas), peak_pos - 5 * np.abs(popt[bgd_npar + 3 * j + 2])),
                               min(np.max(lambdas), peak_pos + 5 * np.abs(popt[bgd_npar + 3 * j + 2])), x_step)
             if len(x_int) < 2:
-                line.my_logger.warning(f"Not enough points to fit line {line.label} at {peak_pos:.3f}nm. "
-                                       f"Only {len(x_int)} points in the range [{lambdas[0]:.3f}, {lambdas[-1]:.3f}]")
+                line.my_logger.debug(f"Not enough points to fit line {line.label} at {peak_pos:.3f}nm. "
+                                     f"Only {len(x_int)} points in the range [{lambdas[0]:.3f}, {lambdas[-1]:.3f}]")
                 line.fitted = False
                 continue
             x_int_norm = rescale_x_to_legendre(x_int)
@@ -1866,7 +1879,7 @@ def _fit_lines(fitworkspaces, snr_minlevel=3, ax=None):
                 # * np.abs(popt[bgd_npar + 3 * j + 0])**2
     if len(lambda_shifts) > 0:
         global_chisq /= len(lambda_shifts)
-        shift = np.average(np.abs(lambda_shifts) ** 2, weights=np.array(snrs) ** 2)
+        shift = np.sum(np.abs(lambda_shifts))# ** 2, weights=np.array(snrs) ** 2)
         # if guess values on tabulated lines have not moved: penalize the chisq
         global_chisq += shift
         # lines.my_logger.debug(f'\n\tNumber of calibration lines detected {len(lambda_shifts):d}'
@@ -2383,8 +2396,22 @@ def calibrate_spectrum_v2(spectrum, with_adr=False, niter=5, grid_search=False):
         gains = line_gains(D, shift)
         # chisq for weak lines, logarithmic for strong ones so that a mismatched profile of a band can not dominate
         compressed = np.log1p(gains)
-        return (-np.sum(compressed) + ((D - D_default) / D_err) ** 2 + (shift / pixel_shift_prior) ** 2)
+        dist = spectrum.chromatic_psf.get_algebraic_distance_along_dispersion_axis(shift_x=shift)
+        spectrum.lambdas = spectrum.disperser.grating_pixel_to_lambda(dist - with_adr * adr_u,
+                                                                      x0=[x0[0] + shift, x0[1]],
+                                                                      D=D, order=spectrum.order)
+        spectrum.lambdas_binwidths = np.gradient(spectrum.lambdas)
+        spectrum.convert_from_ADUrate_to_flam()
+        for w in fitworkspaces:
+            w.reset_x(spectrum.lambdas[w.indices])
+        chisq_shifts, _ = _fit_lines(fitworkspaces, snr_minlevel=3)
+        spectrum.convert_from_flam_to_ADUrate()
 
+        return (-np.sum(compressed) + chisq_shifts + 0.0 * ((D - D_default) / (5*D_err)) ** 2 + 1.0* (shift / (pixel_shift_prior)) ** 2)
+
+    fitworkspaces = _init_fit_lines(spectrum.lines, spectrum.lambdas, spectrum.data, spec_err=spectrum.err, 
+                                    fwhm_func=fwhm_func,
+                                    calibration_lines_only=True)
     D = parameters.DISTANCE2CCD
     pixel_shift = 0
     if 'D2CCD' in spectrum.header:
